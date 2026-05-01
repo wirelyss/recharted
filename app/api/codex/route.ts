@@ -423,12 +423,13 @@ function calculateTimeRange(timeframe: string, tweetTimestamp?: string | null) {
     console.log(`🕐 Current time: ${new Date(now).toISOString()}`)
   }
   
-  // Resolution mapping for Codex API with fallbacks for unsupported resolutions
-  // Using highest resolution possible to capture ALL spikes across all intervals
+  // Sub-minute resolutions ('1S','5S','15S','30S') give precise tweet-anchor
+  // placement inside a 1-minute window. Bar count stays under Codex's 1500 cap:
+  // 5m=3h/15S=720 bars, 15m=8h/30S=960 bars, 1h=16h/1m=960 bars.
   const resolutionMap: Record<string, { primary: string; fallback: string }> = {
-    '5m': { primary: '1', fallback: '5' },       // 1 minute for maximum spike capture
-    '15m': { primary: '1', fallback: '5' },      // 1 minute for maximum spike capture  
-    '1h': { primary: '5', fallback: '15' },      // 5 minutes for high resolution
+    '5m': { primary: '15S', fallback: '1' },     // 15-second bars
+    '15m': { primary: '30S', fallback: '1' },    // 30-second bars
+    '1h': { primary: '1', fallback: '5' },       // 1-minute bars
     '4h': { primary: '15', fallback: '60' },     // 15 minutes for detailed capture
     '6h': { primary: '15', fallback: '60' },     // 15 minutes for detailed capture
     '1d': { primary: '60', fallback: '240' },    // 1 hour for comprehensive coverage
@@ -521,10 +522,11 @@ function formatCodexResponse(barsData: CodexBarsResponse, displaySymbol: string 
   const dataLength = barsData.o.length
   
   for (let i = 0; i < dataLength; i++) {
-    // Use high price to capture spikes, fallback to close, then open
-    // This ensures we capture the peak of any brief spikes that might be missed with close prices
-    const highPrice = barsData.h[i] || barsData.c[i] || barsData.o[i] || 0
-    prices.push(highPrice)
+    // Plot close prices so the line reflects the candle's actual end state.
+    // Plotting highs would float every point to its candle peak, which makes
+    // tweet-anchor interpolation look like it's pinned at the top of every bar.
+    const closePrice = barsData.c[i] || barsData.o[i] || barsData.h[i] || 0
+    prices.push(closePrice)
     
     // Convert volume from string to number
     const volumeStr = barsData.volume?.[i] || '0'

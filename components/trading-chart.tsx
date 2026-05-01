@@ -404,7 +404,7 @@ export default function TradingChart({ tokenPair, onChartReady, chartData, timef
                 backgroundColor: "rgba(0, 255, 0, 0.1)",
                 borderWidth: window.innerWidth < 768 ? 2 : 3,
                 fill: false,
-                tension: 0.1,
+                tension: 0,
                 pointRadius: 0,
                 pointHoverRadius: window.innerWidth < 768 ? 4 : 6,
               },

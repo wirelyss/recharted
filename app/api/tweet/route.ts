@@ -31,56 +31,45 @@ export async function GET(request: NextRequest) {
     const data = await response.json()
     console.log('Tweet API response:', data)
     
-    // Parse the created_at timestamp properly
+    // Snowflake decode is the authoritative source of tweet creation time —
+    // it embeds millisecond precision in the ID itself. The syndication API's
+    // created_at is only second-precision, which is too coarse to pin a chart
+    // anchor inside a 1-minute candle.
     let parsedTimestamp = new Date().toISOString()
-    console.log('Raw created_at from Twitter API:', data.created_at)
-    
-    if (data.created_at) {
-      try {
-        // Twitter API returns timestamps like "Wed Oct 10 20:19:24 +0000 2018"
-        const twitterDate = new Date(data.created_at)
-        console.log('Parsed Twitter date:', twitterDate.toString())
-        
-        if (!isNaN(twitterDate.getTime())) {
-          // Use the Twitter API timestamp as-is (it's reliable)
-          parsedTimestamp = twitterDate.toISOString()
-          console.log('Successfully parsed created_at:', parsedTimestamp)
-        } else {
-          console.warn('Invalid created_at timestamp:', data.created_at)
-        }
-      } catch (error) {
-        console.error('Error parsing created_at timestamp:', error)
+    const TWITTER_EPOCH_MS = 1288834974657
+    let snowflakeMs: number | null = null
+    try {
+      const tweetIdBigInt = BigInt(tweetId)
+      const ms = Number(tweetIdBigInt >> BigInt(22)) + TWITTER_EPOCH_MS
+      const snowflakeDate = new Date(ms)
+      const year = snowflakeDate.getUTCFullYear()
+      if (!isNaN(snowflakeDate.getTime()) && year >= 2010 && year <= new Date().getUTCFullYear() + 1) {
+        snowflakeMs = ms
+        parsedTimestamp = snowflakeDate.toISOString()
+        console.log(`🎯 Snowflake-decoded tweet timestamp (ms precision): ${parsedTimestamp}`)
       }
-    } else {
-      console.log('No created_at field in Twitter API response')
+    } catch (error) {
+      console.error('Error decoding Snowflake timestamp from tweet ID:', error)
     }
-    
-    // Fallback: Extract timestamp from Twitter ID only if created_at is completely missing or invalid
-    // Twitter IDs contain embedded timestamps (Twitter Snowflake format)
-    if (!data.created_at || isNaN(new Date(parsedTimestamp).getTime())) {
-      try {
-        console.log('Twitter API created_at missing or invalid, trying Snowflake extraction...')
-        // Twitter Snowflake ID format: timestamp is in the first 41 bits
-        // Twitter epoch started at 1288834974657 (Nov 4, 2010 01:42:54 UTC)
-        const twitterEpoch = 1288834974657
-        const tweetIdBigInt = BigInt(tweetId)
-        const timestampMs = Number(tweetIdBigInt >> BigInt(22)) + twitterEpoch
-        const extractedDate = new Date(timestampMs)
-        
-        if (!isNaN(extractedDate.getTime()) && extractedDate.getFullYear() >= 2006 && extractedDate.getFullYear() <= new Date().getFullYear()) {
-          parsedTimestamp = extractedDate.toISOString()
-          console.log('Used tweet ID to extract timestamp:', parsedTimestamp)
-        } else {
-          console.log('Snowflake extraction gave invalid date:', extractedDate)
+
+    // Sanity check against created_at. If they disagree by more than a minute,
+    // trust created_at (Snowflake decode could be wrong on a malformed ID).
+    if (snowflakeMs !== null && data.created_at) {
+      const apiDate = new Date(data.created_at)
+      if (!isNaN(apiDate.getTime())) {
+        const driftMs = Math.abs(apiDate.getTime() - snowflakeMs)
+        if (driftMs > 60_000) {
+          console.warn(`⚠️ Snowflake/API drift ${driftMs}ms exceeds 60s; falling back to created_at.`)
+          parsedTimestamp = apiDate.toISOString()
         }
-      } catch (error) {
-        console.error('Error extracting timestamp from tweet ID:', error)
       }
-    } else {
-      console.log('Using Twitter API created_at timestamp:', parsedTimestamp)
+    } else if (snowflakeMs === null && data.created_at) {
+      const apiDate = new Date(data.created_at)
+      if (!isNaN(apiDate.getTime())) {
+        parsedTimestamp = apiDate.toISOString()
+        console.log('Snowflake decode failed; using created_at:', parsedTimestamp)
+      }
     }
-    
-    console.log('Parsed timestamp:', parsedTimestamp)
     
     // Extract username from URL as fallback if API doesn't provide user data
     let fallbackUsername = "unknown"
